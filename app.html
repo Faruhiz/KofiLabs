@@ -724,7 +724,8 @@ export default {
     let rawName = kofi.from_name || "Anonymous";
     
     // 1. Remove special characters (keeps letters, numbers, and spaces)
-    // Use \\p{L} to safely preserve non-English characters like Thai alphabets
+    // Streamlabs can't render non-ASCII names (e.g. Thai), so they get stripped
+    // and fall back to "Anonymous" below
     let cleanName = rawName.replace(/[^a-zA-Z0-9 _-]/g, "").trim();
     
     // Fallback just in case someone's name was 100% emojis/symbols
@@ -736,10 +737,16 @@ export default {
     }
     // ------------------------------
 
-    // --- MESSAGE BYTE-LIMIT ---
+    // --- MESSAGE SANITIZING ---
     let safeMessage = kofi.message || "";
+
+    // Streamlabs parses *text* in alert messages as special tokens, so a stray
+    // asterisk from a donor breaks the alert. Strip them out.
+    safeMessage = safeMessage.replace(/\\*/g, "");
+
+    // --- MESSAGE BYTE-LIMIT ---
     const encoder = new TextEncoder();
-    
+
     // Streamlabs rejects the whole alert if the message exceeds ~255 bytes.
     while (encoder.encode(safeMessage).length > 250) {
       safeMessage = safeMessage.slice(0, -1);
