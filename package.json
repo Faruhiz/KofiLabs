@@ -1,0 +1,7 @@
+{
+  "name": "kofilabs",
+  "version": "1.2.1",
+  "private": true,
+  "main": "server.js",
+  "description": "Ko-fi to Streamlabs relay setup wizard"
+}
