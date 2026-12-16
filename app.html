@@ -291,13 +291,17 @@ body.th .card-title, body.th .success-title { font-family: 'Noto Sans Thai', san
         <div class="hint" data-i18n="v3Hint">This gets stored as an encrypted Worker secret. Ko-fi will reject webhooks if they don't match.</div>
       </div>
 
+      <button class="btn-oauth" id="kf-verify-btn" onclick="verifyKF()" disabled style="margin-top:0;margin-bottom:12px">
+        <span class="icon">⚡</span> Verify Ko-fi token
+      </button>
+      <div class="alert err" id="kf-err" style="margin-top:0;margin-bottom:12px"></div>
+      <div class="alert ok" id="kf-ok" style="margin-top:0;margin-bottom:12px"></div>
+
       <div class="field">
         <label data-i18n="v3NameLabel">Worker name</label>
         <input type="text" id="worker-name" placeholder="kofilabs-relay" value="kofilabs-relay" style="padding-right:12px" disabled>
         <div class="hint" data-i18n="v3NameHint">The name your Worker appears as in Cloudflare dashboard.</div>
       </div>
-
-      <div class="alert err" id="kf-err"></div>
 
       <div style="display:flex;gap:8px;margin-top:1.25rem">
         <button class="btn-ghost" onclick="goStep(2)" data-i18n="back">← Back</button>
@@ -367,7 +371,7 @@ body.th .card-title, body.th .success-title { font-family: 'Noto Sans Thai', san
 
 <script>
 // ── State ─────────────────────────────────────────────────────────────
-const S = { cfToken:'', cfAccount:'', slToken:'', kfToken:'', workerName:'kofilabs-relay', cfVerified:false };
+const S = { cfToken:'', cfAccount:'', slToken:'', kfToken:'', workerName:'kofilabs-relay', cfVerified:false, kfVerified:false };
 
 // ── i18n ──────────────────────────────────────────────────────────────
 const I18N = {
@@ -406,6 +410,10 @@ const I18N = {
     v3Label: 'Ko-fi Verification Token',
     v3Ph: 'Paste from Ko-fi webhooks page',
     v3Hint: "This gets stored as an encrypted Worker secret. Ko-fi will reject webhooks if they don't match.",
+    v3Btn: 'Verify Ko-fi token',
+    kfVerifiedBtn: 'Token verified',
+    kfOk: '✓ Token format looks right — ready to deploy.',
+    kfBadFormat: "That doesn't look like a Ko-fi verification token. It should look like xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx.",
     v3NameLabel: 'Worker name',
     v3NameHint: 'The name your Worker appears as in Cloudflare dashboard.',
 
@@ -485,9 +493,13 @@ const I18N = {
     v3Ib1: 'ไปที่ <a href="https://ko-fi.com/manage/webhooks" target="_blank" style="color:var(--blue)">ko-fi.com/manage/webhooks</a>',
     v3Ib2: 'ขยายแท็บ <strong>Advanced</strong> แล้วคัดลอก <strong>Verification Token</strong> ที่แสดงบนหน้านั้น',
     v3Ib3: 'หลังติดตั้งเสร็จ คุณจะต้องนำ URL ของ Worker กลับมาวางที่นี่',
-    v3Label: 'Ko-fi Verification โทเคน',
+    v3Label: 'Ko-fi Verification Token',
     v3Ph: 'วางจากหน้า Ko-fi webhooks',
     v3Hint: 'ค่านี้จะถูกเก็บเป็น secret แบบเข้ารหัสของ Worker ถ้าไม่ตรง Ko-fi จะปฏิเสธ webhook',
+    v3Btn: 'ตรวจสอบโทเคน Ko-fi',
+    kfVerifiedBtn: 'ตรวจสอบโทเคนแล้ว',
+    kfOk: '✓ รูปแบบโทเคนถูกต้อง — พร้อมติดตั้ง',
+    kfBadFormat: 'นี่ไม่ใช่โทเคนยืนยันตัวตนของ Ko-fi โดยปกติจะมีรูปแบบ xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx',
     v3NameLabel: 'ชื่อ Worker',
     v3NameHint: 'ชื่อที่ Worker ของคุณจะแสดงในแดชบอร์ด Cloudflare',
 
@@ -568,13 +580,17 @@ function setLang(lang) {
 }
 
 // ── Dynamic button states (survive language switches) ─────────────────
-const btnState = { cf:'idle', sl:'idle' };
+const btnState = { cf:'idle', sl:'idle', kf:'idle' };
 
 function applyBtnStates() {
   const cfBtn = document.getElementById('cf-verify-btn');
   if (btnState.cf === 'verifying') cfBtn.innerHTML = '<span class="icon">⏳</span> ' + t('verifying');
   else if (btnState.cf === 'connected') cfBtn.innerHTML = '<span class="icon">✓</span> ' + t('cfConnectedBtn');
   else cfBtn.innerHTML = '<span class="icon">⚡</span> ' + t('v1Btn');
+
+  const kfBtn = document.getElementById('kf-verify-btn');
+  if (btnState.kf === 'connected') kfBtn.innerHTML = '<span class="icon">✓</span> ' + t('kfVerifiedBtn');
+  else kfBtn.innerHTML = '<span class="icon">⚡</span> ' + t('v3Btn');
 
   const slBtn = document.getElementById('sl-oauth-btn');
   if (btnState.sl === 'waiting') slBtn.innerHTML = '<span class="icon">⏳</span> ' + t('slWaiting');
@@ -694,9 +710,39 @@ function startSlOAuth() {
 function chk3() {
   const v = document.getElementById('kf-token').value.trim();
   const n = document.getElementById('worker-name').value.trim();
-  document.getElementById('kf-next').disabled = !v;
+  // Any edit invalidates a previous verification
+  S.kfVerified = false;
+  btnState.kf = 'idle';
+  const btn = document.getElementById('kf-verify-btn');
+  btn.classList.remove('connected');
+  btn.disabled = !v;
+  document.getElementById('kf-token').classList.remove('valid');
+  showAlert('kf-err',''); showAlert('kf-ok','');
+  document.getElementById('kf-next').disabled = true;
+  applyBtnStates();
   if (v) S.kfToken = v;
   if (n) S.workerName = n;
+}
+
+// Ko-fi has no API to check a verification token, so this validates the
+// format (Ko-fi tokens are UUIDs). A well-formed but wrong token is only
+// detectable once Ko-fi sends a real webhook to the Worker.
+function verifyKF() {
+  const input = document.getElementById('kf-token');
+  const btn = document.getElementById('kf-verify-btn');
+  const v = input.value.trim();
+  showAlert('kf-err',''); showAlert('kf-ok','');
+  const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+  if (!uuid.test(v)) { showAlert('kf-err', t('kfBadFormat')); return; }
+  S.kfToken = v;
+  S.kfVerified = true;
+  btnState.kf = 'connected';
+  btn.classList.add('connected');
+  btn.disabled = true;
+  input.classList.add('valid');
+  applyBtnStates();
+  showAlert('kf-ok', t('kfOk'));
+  document.getElementById('kf-next').disabled = false;
 }
 
 // ── Worker script ─────────────────────────────────────────────────────
